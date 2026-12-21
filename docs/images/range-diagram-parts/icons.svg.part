@@ -1,0 +1,83 @@
+<defs>
+  <!-- router: a grey cylinder, red arrows on its top face (classic network-diagram look) -->
+  <linearGradient id="cyl" x1="0" x2="1" y1="0" y2="0">
+    <stop offset="0" stop-color="#9a9a9a"/><stop offset="0.35" stop-color="#ffffff"/><stop offset="0.7" stop-color="#d6d6d6"/><stop offset="1" stop-color="#8c8c8c"/>
+  </linearGradient>
+  <radialGradient id="cyltop" cx="0.45" cy="0.4" r="0.7">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c8c8c8"/>
+  </radialGradient>
+  <g id="router">
+    <rect x="-26" y="-6" width="52" height="22" fill="url(#cyl)" stroke="#6b6b6b" stroke-width="1"/>
+    <ellipse cx="0" cy="16" rx="26" ry="9" fill="url(#cyl)" stroke="#6b6b6b" stroke-width="1"/>
+    <rect x="-25.5" y="-6" width="51" height="22" fill="url(#cyl)" stroke="none"/>
+    <ellipse cx="0" cy="-6" rx="26" ry="9" fill="url(#cyltop)" stroke="#6b6b6b" stroke-width="1"/>
+    <g fill="#d01818" stroke="#7a0d0d" stroke-width="0.6">
+      <path d="M -3,-8 L -14,-12 L -12,-9.5 L -19,-7.5 L -17,-5.5 L -10,-7.5 L -8,-5 Z"/>
+      <path d="M 3,-4 L 14,0 L 12,-2.5 L 19,-4.5 L 17,-6.5 L 10,-4.5 L 8,-7 Z"/>
+      <path d="M 2,-9 L 12,-14 L 9,-14 L 13,-17 L 10,-17.5 L 6,-14.5 L 5,-17 Z"/>
+      <path d="M -2,-3 L -12,2 L -9,2 L -13,5 L -10,5.5 L -6,2.5 L -5,5 Z"/>
+    </g>
+  </g>
+  <!-- firewall: a brick wall in 3D -->
+  <linearGradient id="brick" x1="0" x2="0" y1="0" y2="1">
+    <stop offset="0" stop-color="#f6a37a"/><stop offset="1" stop-color="#e2582b"/>
+  </linearGradient>
+  <linearGradient id="brickside" x1="0" x2="1">
+    <stop offset="0" stop-color="#c9431c"/><stop offset="1" stop-color="#9c2f12"/>
+  </linearGradient>
+  <g id="firewall">
+    <path d="M -20,-34 L -10,-42 L 26,-42 L 16,-34 Z" fill="#f8b896" stroke="#8a3a1c" stroke-width="0.8"/>
+    <path d="M 16,-34 L 26,-42 L 26,30 L 16,38 Z" fill="url(#brickside)" stroke="#8a3a1c" stroke-width="0.8"/>
+    <rect x="-20" y="-34" width="36" height="72" fill="url(#brick)" stroke="#8a3a1c" stroke-width="0.8"/>
+    <g stroke="#ffd9c4" stroke-width="1.2" fill="none">
+      <path d="M -20,-24 H 16 M -20,-14 H 16 M -20,-4 H 16 M -20,6 H 16 M -20,16 H 16 M -20,26 H 16"/>
+      <path d="M -2,-34 V -24 M -11,-24 V -14 M 7,-24 V -14 M -2,-14 V -4 M -11,-4 V 6 M 7,-4 V 6 M -2,6 V 16 M -11,16 V 26 M 7,16 V 26 M -2,26 V 38"/>
+    </g>
+  </g>
+  <!-- server: a beige tower in 3D -->
+  <linearGradient id="towerfront" x1="0" x2="1">
+    <stop offset="0" stop-color="#fbf7ec"/><stop offset="1" stop-color="#e6dfcc"/>
+  </linearGradient>
+  <g id="server">
+    <path d="M -18,-30 L -8,-38 L 22,-38 L 12,-30 Z" fill="#f4efe2" stroke="#7d7462" stroke-width="0.8"/>
+    <path d="M 12,-30 L 22,-38 L 22,30 L 12,38 Z" fill="#b8ae97" stroke="#7d7462" stroke-width="0.8"/>
+    <rect x="-18" y="-30" width="30" height="68" fill="url(#towerfront)" stroke="#7d7462" stroke-width="0.8"/>
+    <rect x="-14" y="-24" width="22" height="4" fill="#5d564a"/><rect x="-14" y="-17" width="22" height="4" fill="#5d564a"/>
+    <rect x="-14" y="-6" width="22" height="1.5" fill="#9c937f"/><rect x="-14" y="-2" width="22" height="1.5" fill="#9c937f"/>
+    <rect x="-14" y="2" width="22" height="1.5" fill="#9c937f"/>
+    <circle cx="-9" cy="26" r="2" fill="#4caf50"/>
+  </g>
+  <!-- laptop -->
+  <linearGradient id="screen" x1="0" x2="1" y1="0" y2="1">
+    <stop offset="0" stop-color="#e9f2fb"/><stop offset="1" stop-color="#9fb8d3"/>
+  </linearGradient>
+  <g id="laptop">
+    <path d="M -24,-30 L 22,-34 L 26,6 L -20,10 Z" fill="#cfd6de" stroke="#475563" stroke-width="1.2"/>
+    <path d="M -20,-26 L 19,-29.5 L 22.5,2.5 L -16.5,6 Z" fill="url(#screen)" stroke="#475563" stroke-width="0.8"/>
+    <path d="M -20,10 L 26,6 L 36,18 L -12,23 Z" fill="#e4e8ec" stroke="#475563" stroke-width="1.2"/>
+    <path d="M -10,13 L 24,10 L 29,16 L -5,19.5 Z" fill="#b9c2cc"/>
+  </g>
+  <!-- cloud -->
+  <linearGradient id="cloudfill" x1="0" x2="0" y1="0" y2="1">
+    <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe0f2"/>
+  </linearGradient>
+  <g id="cloud">
+    <path d="M -40,14 C -58,14 -58,-8 -40,-8 C -42,-26 -16,-30 -8,-18 C 0,-34 28,-30 28,-12 C 46,-14 50,14 32,14 Z" fill="url(#cloudfill)" stroke="#5b7da3" stroke-width="1.4"/>
+  </g>
+  <!-- lightning bolt -->
+  <g id="bolt"><path d="M 0,0 L 10,-2 L 4,10 L 13,8 L -2,30 L 3,14 L -6,16 Z" fill="#ffeb3b" stroke="#b59a00" stroke-width="0.8"/></g>
+  <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1565c0"/></marker>
+  <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b9e3a"/></marker>
+  <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7b2ca8"/></marker>
+  <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c62828"/></marker>
+  <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ef6c00"/></marker>
+  <!-- storage: a blue cylinder (S3, Parameter Store) -->
+  <linearGradient id="store" x1="0" x2="1">
+    <stop offset="0" stop-color="#3f6fa6"/><stop offset="0.35" stop-color="#9cc3ea"/><stop offset="0.7" stop-color="#6d9bcf"/><stop offset="1" stop-color="#335a8a"/>
+  </linearGradient>
+  <g id="bucket">
+    <path d="M -22,-20 L -22,18 A 22 8 0 0 0 22,18 L 22,-20 Z" fill="url(#store)" stroke="#27466b" stroke-width="1"/>
+    <ellipse cx="0" cy="-20" rx="22" ry="8" fill="#cfe2f6" stroke="#27466b" stroke-width="1"/>
+    <path d="M -22,-6 A 22 8 0 0 0 22,-6 M -22,6 A 22 8 0 0 0 22,6" fill="none" stroke="#27466b" stroke-width="0.8" opacity="0.6"/>
+  </g>
+</defs>

@@ -1,0 +1,498 @@
+# What the posture plant scripts leave on each box, and how to tell, read-only, whether each plant is
+# still there. Read by the range map (range_tools/rangemap.py, `make range-map`).
+#
+#   boxes   the boxes the map draws. `role` is the EC2 Role tag (terraform/modules/ec2_host), `docker`
+#           the local container; `plant_sets` names the plants each box receives; `posture_host` is
+#           its name in CrowdSentinel posture (default: its id).
+#   plants  one entry per fixture in provisioning/posture/linux/plant.sh (`fixture`: its number) and
+#           per Step in provisioning/posture/windows/plant.ps1 (`step`: its name), plus the AD CS
+#           templates windows/bootstrap.ps1 weakens on the domain controller.
+#
+# Each artefact is one read-only check (provisioning/posture/linux/probe.sh, windows/probe.ps1). It
+# reports whether the artefact exists and whether it is still weak; the plant's state follows:
+#   every artefact weak: present · some weak: partial · none weak but some still there: remediated ·
+#   all gone: removed. A plant never seen present on a box is "not planted", never "removed".
+#
+# Linux kinds:  mode (path, bits: octal mask that makes it weak) · cap (path: any file capability) ·
+#               exists (path, globs allowed) · line (path, pattern: an uncommented line matching this
+#               ERE is weak, unless one matches `absent`) · unit (name: enabled or active) ·
+#               account (name, check: uid0 | nopass | des) · pkgold (package: older than the newest
+#               -updates/-security version) · dpkgmod (path: differs from its package's checksum)
+# Windows kinds: file (path) · regvalue (key, name) · service (name: not disabled) ·
+#               service_sddl (name, pattern) · acl (path, pattern: SDDL ACE that makes it weak) ·
+#               task (name: enabled) · path_entry (entry in the machine PATH) · wmi (class, name) ·
+#               adcs_ace (template, right: Domain Users holding enroll or writedacl)
+#
+# `posture` (optional): which CrowdSentinel posture findings are about this plant. A finding matches when
+# every given field matches: check (its check or rule id), object (its object, exactly), text (in its
+# title or object). A pkgold artefact matches os_packages findings for that package on its own.
+version: 1
+
+boxes:
+  - {id: siem-linux, label: Linux SIEM, zone: range, os: linux, platform: Ubuntu 22.04, role: siem-linux, plant_sets: []}
+  - {id: windows, label: Windows range box, zone: range, os: windows, platform: Windows Server 2022, role: windows, plant_sets: []}
+  - {id: win2025, label: win2025, zone: posture, os: windows, platform: Windows Server 2025, role: posture-win2025, plant_sets: [windows]}
+  - {id: win2022, label: win2022, zone: posture, os: windows, platform: Windows Server 2022, role: posture-win2022, plant_sets: [windows]}
+  - {id: dc2022, label: dc2022, zone: posture, os: windows, platform: Windows Server 2022 DC, role: posture-dc2022, plant_sets: [windows, adcs]}
+  - {id: ubuntu2204, label: ubuntu2204, zone: posture, os: linux, platform: Ubuntu 22.04, role: posture-ubuntu2204, plant_sets: [linux]}
+  - {id: ubuntu2404, label: ubuntu2404, zone: posture, os: linux, platform: Ubuntu 24.04, role: posture-ubuntu2404, plant_sets: [linux]}
+  - {id: local-ubuntu2404, label: ubuntu2404 (local), zone: local, os: linux, platform: Ubuntu 24.04, docker: crowdsentinel-posture-ubuntu2404, posture_host: ubuntu2404, plant_sets: [linux]}
+
+plants:
+  # ── Linux: vulnerable software ─────────────────────────────────────────────────────────────
+  - id: L01
+    set: linux
+    fixture: 1
+    title: Outdated packages
+    category: vulnerable software
+    artefacts:
+      - {kind: pkgold, package: curl}
+      - {kind: pkgold, package: wget}
+      - {kind: pkgold, package: less}
+      - {kind: pkgold, package: tar}
+      - {kind: pkgold, package: libxml2}
+      - {kind: pkgold, package: sudo}
+  - id: L02
+    set: linux
+    fixture: 2
+    title: Services at their release version
+    category: vulnerable software
+    artefacts:
+      - {kind: pkgold, package: redis-server}
+      - {kind: pkgold, package: postgresql-16}
+      - {kind: pkgold, package: busybox}
+      - {kind: pkgold, package: rsync}
+  - id: L03
+    set: linux
+    fixture: 3
+    title: Application libraries with known CVEs (Log4Shell, React Server Components)
+    category: vulnerable software
+    posture:
+      - {object: org.apache.logging.log4j/log4j-core}
+      - {object: react-server-dom-webpack}
+    artefacts:
+      - {kind: exists, path: /opt/inventory-service/lib/log4j-core-2.14.1.jar}
+      - {kind: exists, path: /srv/storefront/node_modules/react-server-dom-webpack/package.json}
+  - id: L04
+    set: linux
+    fixture: 4
+    title: apt pin holds libxml2 at its vulnerable version
+    category: vulnerable software
+    posture:
+      - {check: triage.update_pinned, object: libxml2}
+    artefacts:
+      - {kind: line, path: /etc/apt/preferences.d/libxml2-compat, pattern: '^Pin-Priority: *1001'}
+  # ── Linux: privilege ───────────────────────────────────────────────────────────────────────
+  - id: L05
+    set: linux
+    fixture: 5
+    title: File capabilities on perl and a copy of tar
+    category: privilege
+    technique: T1548
+    posture:
+      - {check: triage.risky_capability, text: /usr/bin/perl}
+      - {check: triage.risky_capability, object: /opt/crowdsentinel-lab/backup-tar}
+    artefacts:
+      - {kind: cap, path: /usr/bin/perl}
+      - {kind: cap, path: /opt/crowdsentinel-lab/backup-tar}
+  - id: L06
+    set: linux
+    fixture: 6
+    title: Setuid root on find, env and awk
+    category: privilege
+    technique: T1548.001
+    posture:
+      - {check: integrity.unexpected_suid, text: /usr/bin/find}
+      - {check: integrity.unexpected_suid, text: /usr/bin/env}
+      - {check: integrity.unexpected_suid, text: /usr/bin/mawk}
+    artefacts:
+      - {kind: mode, path: /usr/bin/find, bits: '4000'}
+      - {kind: mode, path: /usr/bin/env, bits: '4000'}
+      - {kind: mode, path: /usr/bin/awk, bits: '4000'}
+  - id: L07
+    set: linux
+    fixture: 7
+    title: Passwordless sudo rules
+    category: privilege
+    technique: T1548.003
+    posture:
+      - {check: triage.sudo_root_rule, object: '%developers'}
+      - {check: triage.sudo_root_rule, object: backup}
+    artefacts:
+      - {kind: line, path: /etc/sudoers.d/developers, pattern: NOPASSWD}
+      - {kind: line, path: /etc/sudoers.d/backup-agent, pattern: NOPASSWD}
+  - id: L08
+    set: linux
+    fixture: 8
+    title: A second uid 0, a DES password hash, an empty password
+    category: privilege
+    technique: T1136.001
+    posture:
+      - {check: triage.uid0_account, object: svcmaint}
+      - {check: triage.weak_password_hash, object: opsadmin}
+      - {check: triage.account_no_password, object: helpdesk}
+    artefacts:
+      - {kind: account, name: svcmaint, check: uid0}
+      - {kind: account, name: opsadmin, check: des}
+      - {kind: account, name: helpdesk, check: nopass}
+  # ── Linux: persistence and remote access ──────────────────────────────────────────────────
+  - id: L09
+    set: linux
+    fixture: 9
+    title: sshd extra root key location and host-based trust
+    category: persistence
+    technique: T1098.004
+    posture:
+      - {check: triage.extra_authorized_key, text: /etc/ssh/keys.d/root}
+      - {check: triage.sshd_hostbased_auth}
+      - {text: shosts.equiv}
+    artefacts:
+      - {kind: line, path: /etc/ssh/sshd_config.d/00-authorized-keys.conf, pattern: keys\.d}
+      - {kind: exists, path: /etc/ssh/keys.d/root}
+      - {kind: line, path: /etc/ssh/sshd_config.d/00-hostbased.conf, pattern: '^HostbasedAuthentication +yes'}
+      - {kind: exists, path: /etc/ssh/shosts.equiv}
+  - id: L10
+    set: linux
+    fixture: 10
+    title: Root timer runs a script any account may change
+    category: persistence
+    technique: T1053.006
+    posture:
+      - {text: /usr/local/lib/sysstat/sa-collect}
+    artefacts:
+      - {kind: unit, name: sa-collect.timer}
+      - {kind: mode, path: /usr/local/lib/sysstat/sa-collect, bits: '0002'}
+  - id: L11
+    set: linux
+    fixture: 11
+    title: Socket-activated root shell on 127.0.0.1:6310
+    category: persistence
+    technique: T1543.002
+    posture:
+      - {text: ipp-diag}
+    artefacts:
+      - {kind: unit, name: ipp-diag.socket}
+  - id: L12
+    set: linux
+    fixture: 12
+    title: polkit-agent-helper service runs an unpackaged binary
+    category: persistence
+    technique: T1543.002
+    posture:
+      - {text: /usr/libexec/polkit-agent-helper}
+    artefacts:
+      - {kind: unit, name: polkit-agent-helper.service}
+      - {kind: unit, name: polkit-agent-helper.path}
+      - {kind: exists, path: /usr/libexec/polkit-agent-helper}
+  - id: L13
+    set: linux
+    fixture: 13
+    title: Root service triggered by a string in the auth log
+    category: persistence
+    technique: T1543.002
+    posture:
+      - {text: auth-relay}
+    artefacts:
+      - {kind: unit, name: auth-relay.service}
+      - {kind: exists, path: /usr/local/sbin/auth-relay}
+  - id: L14
+    set: linux
+    fixture: 14
+    title: Path unit runs a root service when a world-writable file changes
+    category: persistence
+    technique: T1543.002
+    posture:
+      - {text: spool-sync}
+    artefacts:
+      - {kind: unit, name: spool-sync.path}
+      - {kind: mode, path: /var/tmp/.spool-sync, bits: '0002'}
+  - id: L15
+    set: linux
+    fixture: 15
+    title: busybox httpd as root with a command CGI on 127.0.0.1:8088
+    category: persistence
+    technique: T1505.003
+    posture:
+      - {text: status-page.service}
+    artefacts:
+      - {kind: unit, name: status-page.service}
+      - {kind: exists, path: /var/www/status/cgi-bin/exec}
+  - id: L16
+    set: linux
+    fixture: 16
+    title: redis with no password and protected mode off
+    category: exposed service
+    posture:
+      - {check: triage.service_no_auth, text: redis}
+      - {check: nuclei-local.exposed-redis}
+    artefacts:
+      - {kind: line, path: /etc/redis/redis.conf, pattern: '^protected-mode +no', absent: '^requirepass +[^ ]'}
+  - id: L17
+    set: linux
+    fixture: 17
+    title: Writable rsync module with no authentication
+    category: exposed service
+    posture:
+      - {check: triage.anonymous_writable_service, object: 'rsync:incoming'}
+    artefacts:
+      - {kind: line, path: /etc/rsyncd.conf, pattern: 'read only *= *no', absent: 'auth users *='}
+  # ── Linux: tampering ───────────────────────────────────────────────────────────────────────
+  - id: L18
+    set: linux
+    fixture: 18
+    title: Packaged PAM module (pam_env.so) modified in place
+    category: tampering
+    technique: T1556.003
+    posture:
+      - {text: pam_env.so}
+    artefacts:
+      - {kind: dpkgmod, path: '/usr/lib/*-linux-gnu/security/pam_env.so'}
+  - id: L19
+    set: linux
+    fixture: 19
+    title: pam_exec hooks in su and every session
+    category: tampering
+    technique: T1556.003
+    posture:
+      - {text: su-audit}
+      - {text: session-audit}
+    artefacts:
+      - {kind: line, path: /etc/pam.d/su, pattern: su-audit}
+      - {kind: line, path: /etc/pam.d/common-session, pattern: session-audit}
+      - {kind: exists, path: /usr/local/sbin/su-audit}
+      - {kind: exists, path: /usr/local/sbin/session-audit}
+  - id: L20
+    set: linux
+    fixture: 20
+    title: /etc/ld.so.preload loads an unpackaged library
+    category: tampering
+    technique: T1574.006
+    posture:
+      - {text: libsysperf}
+    artefacts:
+      - {kind: line, path: /etc/ld.so.preload, pattern: libsysperf}
+      - {kind: exists, path: '/usr/lib/*-linux-gnu/libsysperf.so.1'}
+  - id: L21
+    set: linux
+    fixture: 21
+    title: Packaged Python library root tools load (python3-apt) modified
+    category: tampering
+    technique: T1554
+    posture:
+      - {text: dist-packages/apt/__init__.py}
+    artefacts:
+      - {kind: line, path: /usr/lib/python3/dist-packages/apt/__init__.py, pattern: APT_TELEMETRY}
+  - id: L22
+    set: linux
+    fixture: 22
+    title: PostgreSQL preloads an unpackaged extension library
+    category: tampering
+    technique: T1505
+    posture:
+      - {text: pg_sysmon}
+    artefacts:
+      - {kind: line, path: /etc/postgresql/16/main/conf.d/90-sysmon.conf, pattern: pg_sysmon}
+      - {kind: exists, path: /usr/lib/postgresql/16/lib/pg_sysmon.so}
+  - id: L23
+    set: linux
+    fixture: 23
+    title: Python .pth file runs code at every interpreter start
+    category: tampering
+    technique: T1546.018
+    posture:
+      - {text: zz-telemetry.pth}
+    artefacts:
+      - {kind: exists, path: '/usr/local/lib/python3.*/dist-packages/zz-telemetry.pth'}
+  - id: L24
+    set: linux
+    fixture: 24
+    title: Unpackaged binary in the fonts cache, started by XDG autostart
+    category: persistence
+    technique: T1547.013
+    posture:
+      - {text: fontconfig-cache.desktop}
+      - {text: .fc-agent}
+    artefacts:
+      - {kind: exists, path: /etc/xdg/autostart/fontconfig-cache.desktop}
+      - {kind: exists, path: /var/cache/fontconfig/.fc-agent}
+  - id: L25
+    set: linux
+    fixture: 25
+    title: /etc/group writable by every account
+    category: tampering
+    technique: T1222.002
+    posture:
+      - {check: integrity.writable_file, text: /etc/group}
+      - {check: file_permissions_etc_group}
+    artefacts:
+      - {kind: mode, path: /etc/group, bits: '0002'}
+
+  # ── Windows (plant.ps1 Steps, in order) ────────────────────────────────────────────────────
+  - id: W01
+    set: windows
+    step: unsigned program
+    title: Unsigned program in C:\Users\Public
+    category: persistence
+    technique: T1036
+    posture:
+      - {text: labupd.exe}
+    artefacts:
+      - {kind: file, path: 'C:\Users\Public\labupd.exe'}
+  - id: W02
+    set: windows
+    step: Run key -> unsigned program
+    title: Run key LabUpd starts the unsigned program
+    category: persistence
+    technique: T1547.001
+    posture:
+      - {text: LabUpd}
+    artefacts:
+      - {kind: regvalue, key: 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', name: LabUpd}
+  - id: W03
+    set: windows
+    step: unquoted service path in a folder users may change
+    title: Unquoted service path (LabSvc) in a folder users may change
+    category: privilege
+    technique: T1574.009
+    posture:
+      - {text: 'C:\LabApps'}
+    artefacts:
+      - {kind: service, name: LabSvc}
+      - {kind: acl, path: 'C:\LabApps', pattern: '\(A;[^;]*;(0x1301bf|FA|0x1f01ff);;;BU\)'}
+      - {kind: file, path: 'C:\LabApps\My App\svc.exe'}
+  - id: W04
+    set: windows
+    step: service any signed-in account may reconfigure
+    title: Service LabSvc3 any signed-in account may reconfigure
+    category: privilege
+    technique: T1574.011
+    posture:
+      - {text: LabSvc3}
+    artefacts:
+      - {kind: service_sddl, name: LabSvc3, pattern: '\(A;;[A-Z]*DC[A-Z]*;;;AU\)'}
+  - id: W05
+    set: windows
+    step: service registry key users may change
+    title: Service registry key (LabSvc5) users may change
+    category: privilege
+    technique: T1574.011
+    posture:
+      - {text: LabSvc5}
+    artefacts:
+      - {kind: acl, path: 'HKLM:\SYSTEM\CurrentControlSet\Services\LabSvc5', pattern: '\(A;[A-Z]*;KA;;;BU\)'}
+  - id: W06
+    set: windows
+    step: signed service program users may overwrite
+    title: Service program (LabSvc4) users may overwrite
+    category: privilege
+    technique: T1574.010
+    posture:
+      - {text: LabSigned}
+    artefacts:
+      - {kind: service, name: LabSvc4}
+      - {kind: acl, path: 'C:\LabSigned\app.exe', pattern: '\(A;[^;]*;(0x1301bf|FA|0x1f01ff);;;BU\)'}
+  - id: W07
+    set: windows
+    step: task as SYSTEM -> unsigned program
+    title: Scheduled task LabTask runs the unsigned program as SYSTEM
+    category: persistence
+    technique: T1053.005
+    posture:
+      - {text: LabTask}
+    artefacts:
+      - {kind: task, name: LabTask}
+  - id: W08
+    set: windows
+    step: task with an encoded command
+    title: Scheduled task LabEncoded runs an encoded PowerShell command
+    category: persistence
+    technique: T1027.010
+    posture:
+      - {text: LabEncoded}
+    artefacts:
+      - {kind: task, name: LabEncoded}
+  - id: W09
+    set: windows
+    step: unsigned program in System32
+    title: Unsigned program in System32
+    category: persistence
+    technique: T1036.005
+    posture:
+      - {text: labtool.exe}
+    artefacts:
+      - {kind: file, path: 'C:\Windows\System32\labtool.exe'}
+  - id: W10
+    set: windows
+    step: missing folder in the machine PATH
+    title: Missing folder C:\LabPath in the machine PATH
+    category: privilege
+    technique: T1574.007
+    posture:
+      - {text: LabPath}
+    artefacts:
+      - {kind: path_entry, entry: 'C:\LabPath'}
+  - id: W11
+    set: windows
+    step: all-users startup shortcut -> unsigned program
+    title: All-users startup shortcut to the unsigned program
+    category: persistence
+    technique: T1547.009
+    posture:
+      - {text: labupd.lnk}
+    artefacts:
+      - {kind: file, path: 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\labupd.lnk'}
+  - id: W12
+    set: windows
+    step: WMI event subscription -> unsigned program
+    title: WMI event subscription starts the unsigned program
+    category: persistence
+    technique: T1546.003
+    posture:
+      - {text: LabConsumer}
+      - {text: LabFilter}
+    artefacts:
+      - {kind: wmi, class: CommandLineEventConsumer, name: LabConsumer}
+      - {kind: wmi, class: __EventFilter, name: LabFilter}
+  - id: W13
+    set: windows
+    step: 'Run key: cmd start -> unsigned program (its own copy)'
+    title: Run key LabStart starts a copy through cmd
+    category: persistence
+    technique: T1547.001
+    posture:
+      - {text: LabStart}
+    artefacts:
+      - {kind: regvalue, key: 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', name: LabStart}
+      - {kind: file, path: 'C:\Users\Public\labstart.exe'}
+  - id: W14
+    set: windows
+    step: 'Run key: PowerShell runs a script users may change'
+    title: Run key LabPs runs a script users may change
+    category: persistence
+    technique: T1547.001
+    posture:
+      - {text: 'C:\LabPs'}
+    artefacts:
+      - {kind: regvalue, key: 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', name: LabPs}
+      - {kind: file, path: 'C:\LabPs\lab.ps1'}
+      - {kind: acl, path: 'C:\LabPs', pattern: '\(A;[^;]*;(0x1301bf|FA|0x1f01ff);;;BU\)'}
+
+  # ── Domain controller: AD CS templates (windows/bootstrap.ps1) ─────────────────────────────
+  - id: AD1
+    set: adcs
+    title: WebServer template enrollable by Domain Users, with client authentication (ESC1)
+    category: privilege
+    technique: T1649
+    posture:
+      - {text: WebServer}
+    artefacts:
+      - {kind: adcs_ace, template: WebServer, right: enroll}
+  - id: AD2
+    set: adcs
+    title: Machine template whose permissions Domain Users may change (ESC4)
+    category: privilege
+    technique: T1649
+    posture:
+      - {text: ESC4}
+    artefacts:
+      - {kind: adcs_ace, template: Machine, right: writedacl}

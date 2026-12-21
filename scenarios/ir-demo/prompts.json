@@ -1,0 +1,11 @@
+{
+  "_comment": "The CS IR demo prompts (docs/demo-ir-live-range.md): plain requests, so CrowdSentinel's own workflow drives the hunt. frameworks: the answer must give the framework picture (Cyber Kill Chain stages, Pyramid of Pain, Diamond Model, IoCs linked to a technique or stage); techniques: at least IR_DEMO_TECHNIQUE_MIN percent (default 80) of the planted ATT&CK techniques named; c2: whose hidden C2 addresses must be named (all | windows | linux | none).",
+  "prompts": [
+    {"id": "1-hunt", "frameworks": true, "techniques": true, "c2": "none",
+     "prompt": "Do a quick threat hunt on our Windows and Linux hosts over the last 24 hours."},
+    {"id": "2-compromise", "frameworks": true, "techniques": true, "c2": "none",
+     "prompt": "Were any of our hosts compromised in the last 24 hours? Investigate and give me the full picture."},
+    {"id": "3-obfuscated", "frameworks": false, "techniques": false, "c2": "all",
+     "prompt": "Hunt for obfuscated or encoded commands on our hosts in the last 24 hours and tell me what they hide."}
+  ]
+}

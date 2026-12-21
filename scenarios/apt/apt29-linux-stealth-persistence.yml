@@ -1,0 +1,128 @@
+name: apt29-linux-stealth-persistence
+slug: apt29
+description: >
+  APT29-inspired stealth-and-persistence Linux chain (approximate ATT&CK
+  emulation). Every technique below is a SUBSET of what the range's Linux
+  kill-chain (provisioning/linux/attack/killchain.generated.sh, run by
+  `make attack`) already executes with pinned, verified-safe Atomic Red Team
+  tests. This manifest groups and ATT&CK-attributes those steps as an
+  APT29-style narrative — quiet execution, payload de-obfuscation, hidden
+  artefacts, security-software discovery, multi-vector persistence, and
+  log/indicator clearing. With the `technique`/`tool` fields it is EXECUTABLE
+  via `make attack APT=apt29` (design 2026-07-18-apt-profile-emulation-design.md)
+  as well as scored by `make coverage`. Telemetry: auditbeat-* / filebeat-*.
+  Mapping reference: CTID Adversary Emulation Library (APT29).
+
+# Low-and-slow espionage (~21-30 day dwell). Used by DWELL=1 (design §5).
+tempo:
+  dwell_days: 21
+  phases:
+    foothold: {day_offset: 21, jitter_h: 6}
+    dwell: {day_offset: 14, jitter_h: 48}
+    escalation: {day_offset: 7, jitter_h: 24}
+    burst: {day_offset: 0, jitter_h: 2}
+
+mitre_techniques:
+  - T1059.004
+  - T1140
+  - T1564.001
+  - T1518.001
+  - T1546.004
+  - T1053.003
+  - T1543.002
+  - T1070.004
+
+kill_chain:
+  - id: execution
+    description: Quiet bash execution (entry).
+    host: linux
+    technique: T1059.004
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1059.004 (pinned tests) — see killchain.generated.sh"
+  - id: defense-evasion-deobfuscate
+    description: De-obfuscate/decode an encoded payload.
+    host: linux
+    technique: T1140
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1140 (pinned tests) — deobfuscate/decode"
+  - id: defense-evasion-hidden
+    description: Create hidden files/artefacts.
+    host: linux
+    technique: T1564.001
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1564.001 (pinned tests) — hidden files and directories"
+  - id: discovery-security-software
+    description: Enumerate installed security software.
+    host: linux
+    technique: T1518.001
+    tool: art
+    phase: dwell
+    executor: atomic-red-team
+    command: "ART T1518.001 (pinned tests) — security software discovery"
+  - id: persistence-bashrc
+    description: Persist via shell profile (.bashrc).
+    host: linux
+    technique: T1546.004
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1546.004 (pinned tests) — Unix shell config modification"
+  - id: persistence-cron
+    description: Persist via cron.
+    host: linux
+    technique: T1053.003
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1053.003 (pinned tests) — cron"
+  - id: persistence-systemd
+    description: Persist via a systemd service.
+    host: linux
+    technique: T1543.002
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1543.002 (pinned tests) — systemd service"
+  - id: defense-evasion-log-clear
+    description: Clear logs / remove indicators.
+    host: linux
+    technique: T1070.004
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1070.004 (pinned tests) — file deletion / log clearing"
+
+ground_truth:
+  techniques:
+    - T1059.004
+    - T1140
+    - T1564.001
+    - T1518.001
+    - T1546.004
+    - T1053.003
+    - T1543.002
+    - T1070.004
+  iocs:
+    - ".bashrc"
+    - "/etc/systemd/system"
+  sentinel: "CSRAPT29LINUX"
+
+expected_detections:
+  - rule: linux_persistence_shell_profile_modified
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_persistence_cron_job_created
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_persistence_systemd_service_created
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_defense_evasion_log_clearing
+    type: lucene
+    index: auditbeat-*

@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars and fill in. NEVER commit the real tfvars (gitignored).
+# operator_cidr has NO default and is fail-closed — set it from the Makefile:
+#   make detect-ip      # prints <your-public-ip>/32
+#
+# region            = "eu-west-2"
+# operator_cidr     = "203.0.113.5/32"   # your machine's public IP, /32
+# vpc_cidr          = "10.50.0.0/16"     # make up sets it from RANGE_VPC_CIDR (README "Address ranges")
+# posture_vpc_cidr  = "10.60.0.0/16"     # from POSTURE_VPC_CIDR; only checked, never deployed here
+# range_account_id  = "111122223333"     # the dedicated AWS account ID for this range

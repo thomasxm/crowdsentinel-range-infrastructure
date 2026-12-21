@@ -1,0 +1,187 @@
+name: integration
+
+# GATED Tier-4 pipeline — real AWS via OIDC: apply -> integration tests -> ALWAYS destroy.
+# Modeled on the cloud_workstation reference (typed-confirm gate + GitHub environment
+# approval + OIDC role + SHA-pinned actions), adapted for EPHEMERAL test infra: unlike a
+# persistent session, the range is torn down automatically after the test run.
+#
+# REQUIRES Phase 1 setup before it can run:
+#   - repo/environment variable `AWS_ROLE_RANGE`  -> the OIDC role ARN to assume
+#   - repo variables `TFSTATE_BUCKET`, `TFSTATE_KEY`, `RANGE_ACCOUNT_ID`
+#   - a GitHub environment named `range` with a required reviewer
+# Until those exist the OIDC step fails closed (no spend). Manual-dispatch only — it
+# can never run on a PR/push.
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "AWS region for the ephemeral range"
+        required: true
+        type: choice
+        options: [eu-west-2, us-east-1]
+        default: eu-west-2
+      confirm:
+        description: "Type APPLY-RANGE to confirm a real (billed) apply"
+        required: true
+        type: string
+      keep_alive:
+        description: "Skip the automatic destroy (leave the range up for manual debugging)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ inputs.region }}
+  cancel-in-progress: false
+
+jobs:
+  apply-test-destroy:
+    name: range up -> test -> destroy (${{ inputs.region }})
+    runs-on: ubuntu-24.04
+    environment: range # required-reviewer gate; also scopes the OIDC sub claim
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Validate confirmation input
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIRM}" != "APPLY-RANGE" ]]; then
+            echo "confirm mismatch (got=${CONFIRM} expected=APPLY-RANGE)"; exit 1
+          fi
+
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: hashicorp/setup-terraform@651471c36a6092792c552e8b1bef71e592b462d8 # v3.1.2
+        with:
+          terraform_version: "1.14.9"
+          terraform_wrapper: false
+      - uses: actions/setup-python@39cd14951b08e74b54015e9e001cdefcf80e669f # v5.1.1
+        with:
+          python-version: "3.12"
+      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_RANGE }}
+          aws-region: ${{ inputs.region }}
+          role-duration-seconds: 3600
+
+      - name: Identity check
+        run: aws sts get-caller-identity
+
+      # Fail-closed operator CIDR: the CI runner's own public IP, /32. If detection
+      # fails, abort before apply (never default open). Mirrors `make detect-ip`.
+      - name: Detect operator CIDR (fail-closed)
+        id: ip
+        run: |
+          set -euo pipefail
+          ip="$(curl -sf https://checkip.amazonaws.com || true)"
+          if [[ -z "${ip}" ]]; then echo "FAIL CLOSED: operator IP detection failed"; exit 1; fi
+          echo "operator_cidr=${ip}/32" >> "$GITHUB_OUTPUT"
+
+      - name: Terraform init
+        working-directory: terraform
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TFSTATE_BUCKET }}" \
+            -backend-config="key=${{ vars.TFSTATE_KEY }}" \
+            -backend-config="region=${{ inputs.region }}" \
+            -backend-config="encrypt=true"
+
+      - name: Terraform apply
+        working-directory: terraform
+        run: |
+          terraform apply -auto-approve -input=false \
+            -var="region=${{ inputs.region }}" \
+            -var="operator_cidr=${{ steps.ip.outputs.operator_cidr }}" \
+            -var="range_account_id=${{ vars.RANGE_ACCOUNT_ID }}"
+
+      - name: Resolve range outputs
+        id: tf
+        working-directory: terraform
+        run: |
+          {
+            echo "siem_id=$(terraform output -raw siem_linux_instance_id)"
+            echo "win_id=$(terraform output -raw windows_instance_id)"
+            echo "siem_ip=$(terraform output -raw siem_linux_private_ip)"
+            echo "bucket=$(terraform output -raw artifact_bucket)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Provision SIEM host, await, then Windows (review P1/P2)
+        env:
+          SIEM_ID: ${{ steps.tf.outputs.siem_id }}
+          WIN_ID: ${{ steps.tf.outputs.win_id }}
+          SIEM_IP: ${{ steps.tf.outputs.siem_ip }}
+          BUCKET: ${{ steps.tf.outputs.bucket }}
+          REGION: ${{ inputs.region }}
+        run: |
+          set -euo pipefail
+          # Wait until the instance is a registered SSM managed instance before
+          # send-command, else a fresh EC2 returns InvalidInstanceId (review P2).
+          wait_online() {
+            local id="$1" ping
+            for _ in $(seq 1 60); do
+              ping="$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$id" \
+                       --query 'InstanceInformationList[0].PingStatus' --output text 2>/dev/null || echo None)"
+              [ "$ping" = "Online" ] && { echo "$id SSM online"; return 0; }
+              sleep 10
+            done
+            echo "$id never registered with SSM"; return 1
+          }
+          run_and_wait() {
+            local id="$1" doc="$2" cmds="$3" cid status
+            cid="$(aws ssm send-command --instance-ids "$id" --document-name "$doc" \
+                    --parameters "commands=$cmds" --query Command.CommandId --output text)"
+            echo "dispatched $cid to $id; awaiting completion"
+            for _ in $(seq 1 120); do
+              status="$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query Status --output text 2>/dev/null || echo Pending)"
+              case "$status" in
+                Success) echo "$id -> Success"; return 0 ;;
+                Failed|Cancelled|TimedOut) echo "$id -> $status"; aws ssm get-command-invocation --command-id "$cid" --instance-id "$id" --query StandardErrorContent --output text; return 1 ;;
+              esac
+              sleep 10
+            done
+            echo "$id -> timeout"; return 1
+          }
+          # SIEM host FIRST: brings up ES and publishes the CA to SSM. The host fetches
+          # the ES password itself, so the secret never appears in the command/SSM logs.
+          # Ubuntu AMIs have no aws CLI and no default region, so self-install + set
+          # AWS_DEFAULT_REGION before any aws call (review P1).
+          wait_online "$SIEM_ID"
+          # the single-quoted command string is intentional: $(...) runs on the Linux host, not in this runner
+          # shellcheck disable=SC2016
+          run_and_wait "$SIEM_ID" AWS-RunShellScript \
+            'set -e; export AWS_DEFAULT_REGION='"$REGION"'; command -v aws >/dev/null 2>&1 || { apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y awscli; }; aws s3 cp s3://'"$BUCKET"'/provisioning /opt/range --recursive; chmod +x /opt/range/linux/install.sh; ES_PASSWORD="$(aws ssm get-parameter --name /crowdsentinel-range/es_password --with-decryption --query Parameter.Value --output text)" bash /opt/range/linux/install.sh'
+          # Windows host NEXT: ES_HOST points at the SIEM private IP; depends on the CA above.
+          # Windows Server AMIs ship the AWS CLI; just set the region for the guest calls.
+          wait_online "$WIN_ID"
+          # the single-quoted command string is intentional: $env:/$(...) are PowerShell, evaluated on the Windows host
+          # shellcheck disable=SC2016
+          run_and_wait "$WIN_ID" AWS-RunPowerShellScript \
+            '$env:AWS_DEFAULT_REGION="'"$REGION"'"; aws s3 cp s3://'"$BUCKET"'/provisioning C:\range --recursive; $env:ES_HOST="https://'"$SIEM_IP"':9200"; powershell -ExecutionPolicy Bypass -File C:\range\windows\bootstrap.ps1; powershell -ExecutionPolicy Bypass -File C:\range\windows\attack-tools.ps1'
+
+      - name: Integration tests (Tier-4 money test)
+        env:
+          AWS_REGION: ${{ inputs.region }}
+          SIEM_INSTANCE_ID: ${{ steps.tf.outputs.siem_id }}
+          WINDOWS_INSTANCE_ID: ${{ steps.tf.outputs.win_id }}
+          RANGE_SENTINEL: CSRSENTINELT1059001
+        run: |
+          python -m pip install --upgrade uv
+          ES_PASSWORD="$(aws ssm get-parameter --name /crowdsentinel-range/es_password --with-decryption --query Parameter.Value --output text)"
+          export ES_PASSWORD
+          pip install crowdsentinel-mcp-server
+          uv run --group integration pytest tests/integration -v
+
+      - name: Terraform destroy (ALWAYS, unless keep_alive)
+        if: ${{ always() && inputs.keep_alive == false }}
+        working-directory: terraform
+        run: |
+          terraform destroy -auto-approve -input=false \
+            -var="region=${{ inputs.region }}" \
+            -var="operator_cidr=${{ steps.ip.outputs.operator_cidr || '127.0.0.1/32' }}" \
+            -var="range_account_id=${{ vars.RANGE_ACCOUNT_ID }}"

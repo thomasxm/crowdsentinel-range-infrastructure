@@ -1,0 +1,260 @@
+name: pr
+
+# FREE pipeline — tiers 1-3 (static, plan-time contract tests, unit tests, secret
+# scanning). No AWS credentials, no spend. Runs on every PR and push to main.
+#
+# Supply-chain hygiene (mirrors the cloud_workstation reference repo):
+#  - GitHub Actions are pinned by commit SHA (human-readable version in a trailing
+#    comment). A mutable tag could be re-pointed to a malicious artefact after an
+#    upstream compromise; a SHA pin fails closed.
+#  - Security tool binaries (trivy, tflint, gitleaks) are downloaded and SHA-256
+#    verified rather than pulled via marketplace actions, so we control and verify
+#    the exact binary that runs. (This also sidesteps gitleaks-action's org-license
+#    requirement.)
+#
+# Actions-quota switch: the five long jobs (terraform, iac-scan, python-unit,
+# python-integration, powershell-lint) are skipped while the repository variable
+# CI_LONG_JOBS is 'off'; run them locally with `make ci-local` instead.
+#   off: gh variable set CI_LONG_JOBS --body off     on again: gh variable delete CI_LONG_JOBS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: terraform fmt/validate/test
+    if: vars.CI_LONG_JOBS != 'off' # Actions-quota switch (see header)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: hashicorp/setup-terraform@651471c36a6092792c552e8b1bef71e592b462d8 # v3.1.2
+        with:
+          terraform_version: "1.14.9"
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+      - run: terraform test
+      # the posture network domain is a second root (own state): its boundary contract tests gate PRs too
+      - run: terraform -chdir=posture-network-domain init -backend=false
+      - run: terraform -chdir=posture-network-domain validate
+      - run: terraform -chdir=posture-network-domain test
+
+  tflint:
+    name: tflint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      # SHA-256 pinned binary (see header). Source:
+      # https://github.com/terraform-linters/tflint/releases/download/v0.62.0/checksums.txt
+      - name: install tflint
+        env:
+          TFLINT_VERSION: "0.62.0"
+          TFLINT_SHA256: "000400d7f4c2236d9ed4b35fec3ee95617c3747571593cc6138169fc78cc226a"
+        run: |
+          set -euo pipefail
+          zip="tflint_linux_amd64.zip"
+          curl -fsSL -o "/tmp/${zip}" \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/${zip}"
+          echo "${TFLINT_SHA256}  /tmp/${zip}" | sha256sum -c -
+          sudo unzip -q -o -d /usr/local/bin/ "/tmp/${zip}"
+          tflint --version
+      - run: tflint --chdir=terraform --recursive
+
+  iac-scan:
+    name: IaC scan (trivy config + checkov)
+    if: vars.CI_LONG_JOBS != 'off' # Actions-quota switch (see header)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      # SHA-256 pinned binary. Source:
+      # https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_checksums.txt
+      - name: install trivy
+        env:
+          TRIVY_VERSION: "0.70.0"
+          TRIVY_SHA256: "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9"
+        run: |
+          set -euo pipefail
+          tar="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "/tmp/${tar}" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tar}"
+          echo "${TRIVY_SHA256}  /tmp/${tar}" | sha256sum -c -
+          sudo tar -xzf "/tmp/${tar}" -C /usr/local/bin/ trivy
+          trivy --version | head -1
+      - name: trivy config (fail on HIGH/CRITICAL; path-scoped ignores in .trivyignore.yaml)
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '.terraform,.venv' --ignorefile .trivyignore.yaml terraform
+      # Hard-fail since Phase 1: the network controls (VPC endpoints, flow logs,
+      # default-SG lockdown, IMDSv2, encrypted EBS, S3 BPA) are implemented. The only
+      # non-failing exceptions are per-resource inline `checkov:skip` with rationale.
+      - uses: actions/setup-python@39cd14951b08e74b54015e9e001cdefcf80e669f # v5.1.1
+        with:
+          python-version: "3.12"
+      - name: checkov (hard-fail)
+        run: |
+          pip install "checkov==3.2.524"
+          checkov -d terraform --quiet --compact
+
+  compose-scan:
+    name: docker-compose scan (KICS, advisory)
+    runs-on: ubuntu-24.04
+    # ALLOW-FAILURE: KICS is the only scanner that covers docker-compose (Trivy's config
+    # scanner and Checkov have no compose support). The Terraform scan above is the
+    # blocking gate; compose findings surface here but never fail the build — the range's
+    # single-node ES compose is a disposable lab asset, so these are advisory hardening
+    # hints (security_opt, host-interface binding, capability limits).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      # KICS pinned by image digest (supply-chain hygiene, per header). Tag: v2.1.3.
+      # Excludes query a88baa34 (generic-password): the compose uses ${ES_PASSWORD}
+      # env-refs — not literal secrets — and secrets are already covered by gitleaks +
+      # detect-secrets. --fail-on high keeps this advisory (red only on a real HIGH).
+      - name: KICS docker-compose scan
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/path" \
+            checkmarx/kics@sha256:8b191adbd156038cfbc163fd1ab1b210c839bd9e065777287eadc8d267a60b9d \
+            scan -p /path/provisioning/linux/elasticsearch --type DockerCompose \
+            --exclude-queries a88baa34-e2ad-44ea-ad6f-8cac87bc7c71 \
+            --fail-on high --no-progress --report-formats json -o /tmp/kics-out
+
+  gitleaks:
+    name: gitleaks (secret scan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+        with:
+          fetch-depth: 0 # full history so gitleaks can scan all commits
+      # SHA-256 pinned binary (see header). Source:
+      # https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt
+      - name: install gitleaks
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" # pragma: allowlist secret
+        run: |
+          set -euo pipefail
+          tar="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "/tmp/${tar}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tar}"
+          echo "${GITLEAKS_SHA256}  /tmp/${tar}" | sha256sum -c -
+          sudo tar -xzf "/tmp/${tar}" -C /usr/local/bin/ gitleaks
+          gitleaks version
+      - name: gitleaks (git history)
+        run: gitleaks detect --source . --config .gitleaks.toml --no-banner --redact --exit-code 1
+      - name: gitleaks (working tree / uncommitted)
+        run: gitleaks dir . --config .gitleaks.toml --no-banner --redact --exit-code 1
+
+  python-unit:
+    name: python unit tests
+    if: vars.CI_LONG_JOBS != 'off' # Actions-quota switch (see header)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: actions/setup-python@39cd14951b08e74b54015e9e001cdefcf80e669f # v5.1.1
+        with:
+          python-version: "3.12"
+      - name: install uv
+        run: python -m pip install --upgrade uv
+      - name: unit tests + coverage floor (policy-as-code, ratchets to 80%)
+        run: make test-cov
+      - name: test-per-function policy gate
+        run: make test-policy
+
+  python-integration:
+    name: integration (Testcontainers ES)
+    if: vars.CI_LONG_JOBS != 'off' # Actions-quota switch (see header)
+    runs-on: ubuntu-24.04 # GitHub runners have Docker + 16 GB, so a real ES container is fine here
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: actions/setup-python@39cd14951b08e74b54015e9e001cdefcf80e669f # v5.1.1
+        with:
+          python-version: "3.12"
+      - name: install uv
+        run: python -m pip install --upgrade uv
+      - name: Tier-2 service-integration tests (real Elasticsearch via Testcontainers, no AWS)
+        run: uv run --group dev --group testint pytest tests/integration -m integration
+      - name: Upload exchanged-data logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        with:
+          name: integration-http-logs
+          path: .test-artifacts/
+          if-no-files-found: ignore
+
+  powershell-lint:
+    name: PSScriptAnalyzer
+    if: vars.CI_LONG_JOBS != 'off' # Actions-quota switch (see header)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - name: PSScriptAnalyzer (errors fail the build)
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          ./scripts/psscriptanalyzer.ps1  # every .ps1 under provisioning/ and scenarios/, as the pre-commit hook
+          exit $LASTEXITCODE
+
+  secrets:
+    name: secret detection (detect-secrets)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: actions/setup-python@39cd14951b08e74b54015e9e001cdefcf80e669f # v5.1.1
+        with:
+          python-version: "3.12"
+      - name: Install detect-secrets
+        run: pip install "detect-secrets==1.5.0"
+      - name: Scan for secrets and compare to baseline
+        run: |
+          detect-secrets scan \
+            --exclude-files '\.venv/.*' \
+            --exclude-files '\.terraform/.*' \
+            --exclude-files '.*\.tfstate.*' \
+            --exclude-files 'uv\.lock' \
+            --exclude-files '.*\.pyc' \
+            --exclude-files '\.secrets\.baseline' \
+            > detect-secrets-results.json
+
+          python3 << 'PYEOF'
+          import json, sys
+
+          with open("detect-secrets-results.json") as f:
+              scan = json.load(f)
+
+          baseline_secrets = set()
+          try:
+              with open(".secrets.baseline") as f:
+                  baseline = json.load(f)
+              for path, items in baseline.get("results", {}).items():
+                  for s in items:
+                      baseline_secrets.add((path, s.get("hashed_secret", "")))
+              print("Using .secrets.baseline for comparison.")
+          except FileNotFoundError:
+              print("::error::No .secrets.baseline found. Generate with: detect-secrets scan > .secrets.baseline")
+              sys.exit(1)
+
+          new_found = False
+          for path, items in scan.get("results", {}).items():
+              for s in items:
+                  if (path, s.get("hashed_secret", "")) in baseline_secrets:
+                      continue
+                  new_found = True
+                  print(f"::error file={path},line={s.get('line_number', 0)}::New secret detected ({s.get('type', 'unknown')})")
+
+          if new_found:
+              print("::error::New secrets detected (not in .secrets.baseline). Failing the build.")
+              sys.exit(1)
+          print("Secret detection: no new secrets found.")
+          PYEOF

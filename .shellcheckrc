@@ -1,0 +1,2 @@
+# follow `# shellcheck source=` directives (range.sh sources posture_network_domain.sh)
+external-sources=true

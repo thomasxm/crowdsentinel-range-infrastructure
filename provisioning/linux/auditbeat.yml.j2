@@ -1,0 +1,46 @@
+# Auditbeat config for the Linux victim host — the PRIMARY Linux ECS source
+# (plan review C4: Sysmon-for-Linux via Filebeat yields raw strings, not ECS).
+# Rendered alongside winlogbeat by the provisioning step.
+
+auditbeat.modules:
+  - module: auditd
+    # backlog_limit/failure_mode replace the auditd control directives (-b 8192 / -f 1);
+    # Auditbeat rejects those in the rules file, so they're set here instead.
+    backlog_limit: 8192
+    failure_mode: log
+    audit_rule_files: ["${path.config}/audit.rules.d/*.conf"]
+  - module: file_integrity
+    paths:
+      - /bin
+      - /usr/bin
+      - /sbin
+      - /etc
+
+# Drop ONLY the Elasticsearch container healthcheck noise (curl https://localhost:9200 ->
+# grep -qE '200|401', spawned via runc->sh->curl->grep every interval). It otherwise floods
+# process telemetry and mimics a C2 beacon. Matched by its unique signature — real attacker
+# activity never curls localhost:9200 nor greps '200|401' — so the planted kill-chain and all
+# other events are untouched. (Non-process events have no process.args/title, so they stay.)
+processors:
+  - drop_event:
+      when:
+        or:
+          - contains:
+              process.args: "localhost:9200"
+          - contains:
+              process.args: "200|401"
+          - contains:
+              process.title: "localhost:9200"
+          - contains:
+              process.title: "200|401"
+
+output.elasticsearch:
+  hosts: ["{{ es_host }}"]
+  protocol: "https"
+  username: "{{ es_username }}"
+  password: "${ES_PASSWORD}"
+  ssl.certificate_authorities: ["{{ ca_cert_path }}"]
+  # Verify the CA, skip hostname (SIEM reached by IP/localhost; review P1).
+  ssl.verification_mode: certificate
+
+logging.level: info

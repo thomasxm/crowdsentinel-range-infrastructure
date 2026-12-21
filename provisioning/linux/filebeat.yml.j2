@@ -1,0 +1,63 @@
+# Filebeat config for the Linux host — ships syslog + auth.log (system module).
+# Rendered by range_tools.beats.render_filebeat. Auditbeat is the PRIMARY ECS
+# source (review C4); Filebeat complements it with OS/auth logs.
+
+filebeat.modules:
+  - module: system
+    syslog:
+      enabled: true
+    auth:
+      enabled: true
+
+filebeat.inputs:
+  # Sysmon for Linux events: rsyslog routes program "sysmon" to this dedicated file
+  # (install.sh), so the rich ProcessCreate/Network/File XML lands as a clean source.
+  - type: filestream
+    id: sysmon-linux
+    enabled: true
+    paths:
+      - /var/log/sysmon-linux.log
+    fields: { log_source: sysmon-linux }
+    fields_under_root: true
+  # Extra /var/log files beyond the system module (which already covers syslog + auth),
+  # matching the ssh_analysis linux log set.
+  - type: filestream
+    id: varlog-extra
+    enabled: true
+    paths:
+      - /var/log/kern.log
+      - /var/log/dpkg.log
+      - /var/log/boot.log
+      - /var/log/alternatives.log
+    fields: { log_source: varlog-extra }
+    fields_under_root: true
+
+setup.template.enabled: true
+setup.ilm.enabled: false
+
+# Drop the ES container healthcheck noise from the sysmon-linux stream ONLY, matched by its
+# unique signature (curl https://localhost:9200 / grep '200|401'). Scoped to log_source
+# 'sysmon-linux' AND the signature, so syslog/auth/kern/dpkg and real attacker ProcessCreate
+# events (which never curl localhost:9200) are untouched.
+processors:
+  - drop_event:
+      when:
+        and:
+          - equals:
+              log_source: "sysmon-linux"
+          - or:
+              - contains:
+                  message: "localhost:9200"
+              - contains:
+                  message: "200|401"
+
+output.elasticsearch:
+  hosts: ["{{ es_host }}"]
+  protocol: "https"
+  username: "{{ es_username }}"
+  password: "${ES_PASSWORD}"
+  ssl.certificate_authorities: ["{{ ca_cert_path }}"]
+  # Verify the CA, skip hostname (SIEM reached by IP/localhost; review P1).
+  ssl.verification_mode: certificate
+
+logging.level: info

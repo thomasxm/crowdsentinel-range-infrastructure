@@ -1,0 +1,64 @@
+# Winlogbeat config for the Windows victim host.
+# Rendered by range_tools.beats.render_winlogbeat.
+#
+# CRITICAL (plan review C1/C2): the modules below ECS-normalize PowerShell/Sysmon/
+# Security events. Without them, fields like powershell.file.script_block_text are
+# never populated and CrowdSentinel's detection rules return zero hits.
+# A one-time `winlogbeat setup --index-management --pipelines` must also be run.
+
+winlogbeat.event_logs:
+  # Core channels — winlogbeat modules ECS-normalise these
+  - name: Security
+  - name: System
+  - name: Application
+  - name: Microsoft-Windows-Sysmon/Operational
+  - name: Microsoft-Windows-PowerShell/Operational
+  - name: Windows PowerShell
+
+  # Extended channels — present in sbousseaden EVTX attack samples (14 total);
+  # no dedicated module so raw winlog.event_data.* fields are preserved for rules.
+  - name: Microsoft-Windows-Bits-Client/Operational
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-WinRM/Operational
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-Windows Defender/Operational
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-Application-Experience/Program-Telemetry
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-Application-Experience/Program-Compatibility-Assistant
+    ignore_missing_channel: true
+  - name: Microsoft-Windows-Winsock-WS2HELP/Operational
+    ignore_missing_channel: true
+
+winlogbeat.modules:
+  - module: powershell
+  - module: sysmon
+  - module: security
+
+setup.template.enabled: true
+setup.ilm.enabled: false
+
+output.elasticsearch:
+  hosts: ["{{ es_host }}"]
+  protocol: "https"
+  username: "{{ es_username }}"
+  # Ephemeral ES password rendered in directly (see bootstrap.ps1). Safe here: this is a
+  # disposable, network-isolated test-range box and the password is regenerated on every
+  # `make up` (terraform random_password.es -> SSM SecureString); it is never reused.
+  password: "{{ es_password }}"
+  ssl.certificate_authorities: ["{{ ca_cert_path }}"]
+  # Verify the (distributed) CA but skip hostname checks: the SIEM is reached by
+  # private IP, which the ES auto-generated cert's SAN does not contain (review P1).
+  ssl.verification_mode: certificate
+  # Validated locally (2026-06-07): winlogbeat.modules alone does NOT invoke ingest
+  # pipelines in Winlogbeat 9.x. The explicit pipeline directive routes every event
+  # through the routing pipeline so event.module and ECS process/logon fields are
+  # populated. Without this, CrowdSentinel's detection rules return zero hits (C1/C2).
+  pipeline: "winlogbeat-%{[agent.version]}-routing"
+
+logging.level: info
+logging.to_files: true

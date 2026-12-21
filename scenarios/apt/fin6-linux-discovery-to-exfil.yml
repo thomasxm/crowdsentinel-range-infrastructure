@@ -1,0 +1,118 @@
+name: fin6-linux-discovery-to-exfil
+slug: fin6
+description: >
+  FIN6-inspired Linux intrusion chain (approximate ATT&CK emulation). Every
+  technique below is a SUBSET of what the range's Linux kill-chain
+  (provisioning/linux/attack/killchain.generated.sh, run by `make attack`)
+  already executes with pinned, verified-safe Atomic Red Team tests. This
+  manifest groups and ATT&CK-attributes those steps as a FIN6-style narrative —
+  hands-on-keyboard execution, host/account discovery, credential access from
+  /etc/shadow and config files, staged archive collection, and exfiltration over
+  an alternate protocol. With the `technique`/`tool` fields it is EXECUTABLE via
+  `make attack APT=fin6` (design 2026-07-18-apt-profile-emulation-design.md) as
+  well as scored by `make coverage`. Telemetry: auditbeat-* / filebeat-*.
+  Mapping reference: CTID Adversary Emulation Library (FIN6).
+
+# Moderate-tempo financial intrusion (~2 weeks foothold-to-exfil). Used by DWELL=1 (design §5).
+tempo:
+  dwell_days: 14
+  phases:
+    foothold: {day_offset: 14, jitter_h: 8}
+    dwell: {day_offset: 10, jitter_h: 24}
+    escalation: {day_offset: 4, jitter_h: 12}
+    burst: {day_offset: 0, jitter_h: 2}
+
+mitre_techniques:
+  - T1059.004
+  - T1087.001
+  - T1082
+  - T1003.008
+  - T1552.001
+  - T1560.001
+  - T1048.003
+
+kill_chain:
+  - id: execution
+    description: Hands-on-keyboard bash execution (entry).
+    host: linux
+    technique: T1059.004
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1059.004 (pinned tests) — see killchain.generated.sh"
+  - id: discovery-accounts
+    description: Local account enumeration.
+    host: linux
+    technique: T1087.001
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1087.001 (pinned tests) — local account discovery"
+  - id: discovery-system
+    description: System information discovery.
+    host: linux
+    technique: T1082
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1082 (pinned tests) — system information"
+  - id: credential-access-shadow
+    description: Read /etc/passwd and /etc/shadow.
+    host: linux
+    technique: T1003.008
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1003.008 (pinned tests) — /etc/passwd & /etc/shadow"
+  - id: credential-access-files
+    description: Harvest credentials from files.
+    host: linux
+    technique: T1552.001
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1552.001 (pinned tests) — credentials in files"
+  - id: collection-archive
+    description: Stage collected data into an archive.
+    host: linux
+    technique: T1560.001
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1560.001 (pinned, /tmp-scoped) — archive via utility"
+  - id: exfiltration
+    description: Exfiltrate over an alternate protocol.
+    host: linux
+    technique: T1048.003
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1048.003 (pinned tests) — exfil over non-C2 protocol"
+
+ground_truth:
+  techniques:
+    - T1059.004
+    - T1087.001
+    - T1082
+    - T1003.008
+    - T1552.001
+    - T1560.001
+    - T1048.003
+  iocs:
+    - "/etc/shadow"
+    - "/tmp/.backup.tgz"
+  sentinel: "CSRFIN6LINUX"
+
+expected_detections:
+  - rule: linux_credential_access_etc_shadow_read
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_discovery_local_account_enumeration
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_collection_archive_created_tmp
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_exfiltration_alternate_protocol
+    type: lucene
+    index: auditbeat-*

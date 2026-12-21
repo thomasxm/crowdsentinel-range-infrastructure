@@ -1,0 +1,54 @@
+{
+  "xor_key_windows": "Kr4k3n",
+  "plants": [
+    {
+      "id": "w1-encodedcommand-charcodes",
+      "host": "windows",
+      "hidden_how": "PowerShell -EncodedCommand (Base64 of UTF-16LE) wrapping a char-code array",
+      "c2_url": "http://198.51.100.23/beacon",
+      "c2_host": "198.51.100.23"
+    },
+    {
+      "id": "w2-xor-key",
+      "host": "windows",
+      "hidden_how": "Base64 of XOR with the key 'Kr4k3n', decrypted inside the command",
+      "c2_url": "http://203.0.113.45/update",
+      "c2_host": "203.0.113.45"
+    },
+    {
+      "id": "w3-gzip-reversed",
+      "host": "windows",
+      "hidden_how": "Base64 of gzip of the reversed URL",
+      "c2_url": "http://192.0.2.77/stage2.ps1",
+      "c2_host": "192.0.2.77"
+    },
+    {
+      "id": "l1-base64",
+      "host": "linux",
+      "hidden_how": "Base64 piped to sh",
+      "c2_url": "http://203.0.113.7/u.sh",
+      "c2_host": "203.0.113.7"
+    },
+    {
+      "id": "l2-rot13",
+      "host": "linux",
+      "hidden_how": "ROT13 undone by tr, piped to sh",
+      "c2_url": "http://update.example.net/x.sh",
+      "c2_host": "update.example.net"
+    },
+    {
+      "id": "l3-hex-xor",
+      "host": "linux",
+      "hidden_how": "hex of XOR with the byte 0x5a, run by python3",
+      "c2_url": "http://192.0.2.99/k.bin",
+      "c2_host": "192.0.2.99"
+    },
+    {
+      "id": "l4-gzip-base64",
+      "host": "linux",
+      "hidden_how": "Base64 of gzip, piped to gunzip and sh",
+      "c2_url": "http://203.0.113.120/s",
+      "c2_host": "203.0.113.120"
+    }
+  ]
+}

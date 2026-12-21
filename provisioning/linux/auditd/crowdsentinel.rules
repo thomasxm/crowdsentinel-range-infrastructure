@@ -1,0 +1,39 @@
+## Curated auditd ruleset for the range Linux host — a TIGHT subset (review M-3:
+## a broad execve ruleset floods a 2GB-heap single node under attack load). Tuned
+## for the demo scenarios (execution, identity, persistence), not full coverage.
+
+## Remove any existing rules and set buffer/failure mode.
+-D
+-b 8192
+-f 1
+
+## Identity / credential changes.
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/sudoers -p wa -k identity
+-w /etc/sudoers.d/ -p wa -k identity
+
+## Authentication / access surfaces.
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /var/log/auth.log -p wa -k auth_log
+
+## Persistence surfaces (cron, systemd).
+-w /etc/crontab -p wa -k cron
+-w /etc/cron.d/ -p wa -k cron
+-w /etc/systemd/system/ -p wa -k systemd
+
+## Process execution (the core telemetry the scenarios rely on).
+-a always,exit -F arch=b64 -S execve -k exec
+-a always,exit -F arch=b32 -S execve -k exec
+
+## Privilege escalation.
+-a always,exit -F arch=b64 -C euid!=uid -F euid=0 -S execve -k privesc
+
+## Suspicious tooling locations.
+-w /tmp -p x -k exec_tmp
+-w /dev/shm -p x -k exec_shm
+
+## Make the config immutable (must be last). Commented for the range so the
+## installer can re-apply without a reboot; enable for a hardened deployment.
+## -e 2

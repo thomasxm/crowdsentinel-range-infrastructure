@@ -1,0 +1,52 @@
+# Path-scoped Trivy ignores. Each entry names the rule, the specific path it
+# applies to (never repo-wide), and a threat-model rationale. Adding an entry is
+# a security claim — reviewers should read the rationale and push back if the
+# threat model is misrepresented. NETWORK-EXPOSURE findings (0.0.0.0/0 ingress,
+# public S3/AMI) are NEVER ignored here.
+
+misconfigurations:
+  - id: AVD-AWS-0102
+    paths:
+      - "modules/network/main.tf"
+    statement: |
+      The intra-VPC NACL rules (aws_network_acl_rule.in_vpc / out_vpc) allow all
+      ports, but ONLY within the private VPC CIDR — never the internet. The NACL
+      is a coarse second layer; the enforced perimeter is the operator-only SG
+      ingress (locked to operator_cidr /32) plus no internet egress (no IGW/NAT;
+      egress confined to the VPC + interface endpoints). This is internal latitude
+      for a multi-service lab, NOT an exposure finding.
+
+  - id: AVD-AWS-0102
+    paths:
+      - "modules/network_domain_vpc/main.tf"
+    statement: |
+      The posture network domain's NACL rules (aws_network_acl_rule.in_vpc / out_vpc) allow
+      all ports ONLY within the network domain's own private VPC CIDR (host <-> SSM interface
+      endpoints). The network domain has no IP route off the VPC (no IGW, NAT, EIP or peering;
+      the route table is owned as empty), DNS is limited to AWS names by DNS Firewall,
+      its host SG has no ingress and egresses only TCP 443 to the endpoint SG. Internal latitude inside a closed VPC, NOT an exposure
+      finding (docs/plans/2026-11-14-posture-network-domain-design.md §3).
+
+  - id: AVD-AWS-0132
+    paths:
+      - "modules/artifacts/main.tf"
+    statement: |
+      The artifact bucket uses SSE-KMS with the AWS-managed key rather than a
+      customer-managed CMK. It holds versioned, re-uploadable tool bundles (not
+      secrets), has all four Block-Public-Access flags set, and enforces TLS-only
+      access. A CMK adds key-management overhead not warranted for a throwaway
+      range; this is an at-rest-key preference, not an exposure finding.
+
+  - id: AVD-AWS-0104
+    paths:
+      - "modules/network/main.tf"
+    statement: |
+      The victim hosts have OUTBOUND egress to 0.0.0.0/0 on ports 80/443/53 ONLY,
+      via a NAT gateway. This is a deliberate, plan-sanctioned trade-off (§4.1: "add a
+      NAT if a scenario genuinely needs external downloads") — package installs (apt:
+      docker, auditd) and tool downloads (Sysmon/Beats/ART/PurpleSharp) cannot be fully
+      vendored without custom AMIs. Containment is preserved elsewhere: INGRESS is
+      operator-only, hosts have NO public IP, egress is port-restricted (no arbitrary
+      outbound), and the range is ephemeral in a dedicated account. This is an outbound
+      provisioning path, not an inbound exposure. A future hardening can swap the NAT
+      for an allowlisting egress proxy.

@@ -1,0 +1,50 @@
+# Single-node Elasticsearch for the range SIEM host.
+# NOT the MCP repo's 3-node cluster (~4GB) — this is one node, heap pinned, Kibana
+# omitted (CrowdSentinel does not need it). Review C3/H1.
+#
+# ES 8.x auto-configures xpack.security + HTTP TLS on first boot (self-signed CA at
+# config/certs/http_ca.crt). install.sh extracts that CA for the Beats agents and
+# the operator's CrowdSentinel. The elastic user's password comes from ${ES_PASSWORD}
+# (sourced from SSM Parameter Store on the real host).
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ES_VERSION:-8.15.3}
+    container_name: cs-range-es
+    environment:
+      - discovery.type=single-node
+      - ELASTIC_PASSWORD=${ES_PASSWORD:?set ES_PASSWORD}
+      # Do NOT set xpack.security.enabled here: leaving it unset lets ES 8 run its
+      # security AUTO-CONFIGURATION on first boot (generates http_ca.crt + enables
+      # HTTP/transport TLS, with the elastic password = ELASTIC_PASSWORD). Forcing
+      # the flag SKIPS auto-config, leaving ES on plain HTTP with no CA — which
+      # breaks the https readiness poll, Beats TLS, and CrowdSentinel. Verified:
+      # single-node + ELASTIC_PASSWORD + 1g heap -> https 200 + http_ca.crt in ~35s.
+      - bootstrap.memory_lock=true
+      # 2g (was 1g): a detection-rule batch over the EVTX corpus tripped the 1g node's memory breaker
+      # and restarted it, mid-investigation (2026-12-05). t3.large has 8 GB; ES gets 2 GB of heap.
+      - "ES_JAVA_OPTS=-Xms2g -Xmx2g"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      # No embedded credentials: a 200 or 401 both prove the ES HTTP listener is up
+      # (401 = security active). install.sh does the authenticated readiness poll.
+      test: ["CMD-SHELL", "code=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:9200); echo $$code | grep -qE '200|401'"]
+      # 60s (was 15s): the probe spawns runc->sh->curl->grep every interval for the whole
+      # container lifetime, so a tight interval floods process telemetry. start_period gives
+      # ES time to boot without counting early failures. Beats also drop these by signature.
+      interval: 60s
+      timeout: 10s
+      start_period: 90s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  esdata:
+    driver: local

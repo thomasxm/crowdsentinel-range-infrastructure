@@ -1,0 +1,19 @@
+# gitleaks config for crowdsentinel-range.
+# Extends the default ruleset and allowlists the detect-secrets baseline, whose
+# stored values are non-reversible hashes (not real secrets) that the default
+# generic-api-key rule would otherwise flag — a cross-tool false positive.
+title = "crowdsentinel-range"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore the detect-secrets baseline (hashed, non-secret values) and known non-secret literals."
+paths = [
+  '''\.secrets\.baseline''',
+]
+regexes = [
+  # `aws_ssm_parameter.es_*.type == "SecureString"` — a Terraform TYPE literal, not a
+  # password. gitleaks' hashicorp-tf-password rule reads the quoted value after `==`.
+  '''^"?SecureString"?$''',
+]

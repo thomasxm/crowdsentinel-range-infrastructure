@@ -1,0 +1,38 @@
+name: t1059-encoded-powershell
+description: >
+  Encoded PowerShell execution on the Windows victim host. Generates Sysmon EID 1,
+  Security 4688, and PowerShell 4104 (script-block) events that ship to Elasticsearch
+  via Winlogbeat, then CrowdSentinel hunts/detects the planted technique.
+
+mitre_techniques:
+  - T1059.001
+
+kill_chain:
+  - id: encoded-powershell
+    description: Run a Base64-encoded IEX/DownloadString command carrying a unique sentinel.
+    host: windows
+    executor: atomic-red-team
+    command: . C:\range\windows\attack-tools.ps1; Invoke-RangeScenario -Sentinel CSRSENTINELT1059001
+
+ground_truth:
+  techniques:
+    - T1059.001
+  iocs:
+    - "powershell.exe -enc"
+  # Unique marker injected into the payload so the E2E assertion is deterministic (review H1).
+  sentinel: "CSRSENTINELT1059001"
+
+expected_detections:
+  # Real bundled CrowdSentinel rule_id (eql — supported by `crowdsentinel detect`).
+  # The E2E money test asserts via hunt+ATT&CK mapping (robust); this rule is the
+  # documented detection-as-code target. `query` is a Lucene proxy that `make coverage`
+  # runs (windowed) to verify THIS specific detection actually fired — it matches the
+  # live attack-tools.ps1 cradle: Sysmon EID 1 -EncodedCommand and/or PowerShell 4104
+  # script-block carrying the IEX DownloadString.
+  - rule: windows_powershell_posh_pm_invoke_obfuscation_obfuscated_iex_eql
+    type: eql
+    index: winlogbeat-*
+    query: >-
+      (event.code:1 AND process.command_line:*EncodedCommand*)
+      OR (event.code:4104 AND (powershell.file.script_block_text:*DownloadString*
+      OR winlog.event_data.ScriptBlockText:*DownloadString*))

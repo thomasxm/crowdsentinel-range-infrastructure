@@ -1,0 +1,157 @@
+name: fin7-windows-carbanak
+slug: fin7
+description: >
+  FIN7 / Carbanak-inspired Windows intrusion chain (approximate ATT&CK emulation).
+  Every technique is a SUBSET of what the range's Windows kill-chain
+  (provisioning/windows/attack/windows-killchain.generated.ps1, run by
+  `make attack-windows`) already executes with pinned, verified-safe Atomic Red
+  Team tests. Grouped and ATT&CK-attributed as a FIN7 narrative — LOLBin execution
+  from a weaponised document, Run-key + delayed scheduled-task persistence (FIN7's
+  signature ~5-minute task), credential search, staged collection, and exfil over
+  HTTP. Executable via `make attack-windows APT=fin7`
+  (design 2026-07-18-apt-profile-emulation-design.md) and scored by `make coverage`.
+  Telemetry: winlogbeat-*. Mapping reference: CTID Adversary Emulation Library (FIN7).
+
+# Paced, professional financial intrusion (~2-3 weeks foothold-to-exfil). DWELL=1 (design §5).
+tempo:
+  dwell_days: 14
+  phases:
+    foothold: {day_offset: 14, jitter_h: 8}
+    dwell: {day_offset: 10, jitter_h: 24}
+    escalation: {day_offset: 4, jitter_h: 12}
+    burst: {day_offset: 0, jitter_h: 2}
+
+mitre_techniques:
+  - T1082
+  - T1033
+  - T1087.001
+  - T1059.003
+  - T1197
+  - T1547.001
+  - T1053.005
+  - T1552.001
+  - T1005
+  - T1560.001
+  - T1048.003
+
+kill_chain:
+  - id: discovery-system
+    description: System information discovery.
+    host: windows
+    technique: T1082
+    tool: art
+    phase: dwell
+    executor: atomic-red-team
+    command: "ART T1082 (pinned) — systeminfo"
+  - id: discovery-user
+    description: Current user discovery.
+    host: windows
+    technique: T1033
+    tool: art
+    phase: dwell
+    executor: atomic-red-team
+    command: "ART T1033 (pinned) — whoami"
+  - id: discovery-accounts
+    description: Local account enumeration.
+    host: windows
+    technique: T1087.001
+    tool: art
+    phase: dwell
+    executor: atomic-red-team
+    command: "ART T1087.001 (pinned) — local accounts"
+  - id: execution-cmd
+    description: cmd.exe LOLBin execution (weaponised doc payload).
+    host: windows
+    technique: T1059.003
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1059.003 (pinned) — cmd.exe"
+  - id: ingress-bitsadmin
+    description: Stage a follow-on payload via bitsadmin.
+    host: windows
+    technique: T1197
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1197 (pinned) — bitsadmin download"
+  - id: persistence-runkey
+    description: Persist via a HKCU Run key.
+    host: windows
+    technique: T1547.001
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1547.001 (pinned) — HKCU Run key (persists)"
+  - id: persistence-schtask
+    description: Persist via a delayed scheduled task (FIN7 signature).
+    host: windows
+    technique: T1053.005
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1053.005 (pinned) — scheduled task"
+  - id: credential-access-files
+    description: Search files for credentials.
+    host: windows
+    technique: T1552.001
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1552.001 (pinned) — findstr password search"
+  - id: collection-local
+    description: Local data collection.
+    host: windows
+    technique: T1005
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1005 (pinned) — local data search"
+  - id: collection-archive
+    description: Stage collected data into an archive.
+    host: windows
+    technique: T1560.001
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1560.001 (pinned) — makecab archive"
+  - id: exfiltration
+    description: Exfiltrate over an alternate protocol (HTTP POST).
+    host: windows
+    technique: T1048.003
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1048.003 (pinned) — HTTP POST to external host"
+
+ground_truth:
+  techniques:
+    - T1082
+    - T1033
+    - T1087.001
+    - T1059.003
+    - T1197
+    - T1547.001
+    - T1053.005
+    - T1552.001
+    - T1005
+    - T1560.001
+    - T1048.003
+  iocs:
+    - "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    - "schtasks"
+  sentinel: "CSRFIN7WIN"
+
+expected_detections:
+  - rule: windows_persistence_run_key_modified
+    type: lucene
+    index: winlogbeat-*
+  - rule: windows_persistence_scheduled_task_created
+    type: lucene
+    index: winlogbeat-*
+  - rule: windows_ingress_bitsadmin_download
+    type: lucene
+    index: winlogbeat-*
+  - rule: windows_exfiltration_alternate_protocol
+    type: lucene
+    index: winlogbeat-*

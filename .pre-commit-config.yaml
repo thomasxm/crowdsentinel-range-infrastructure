@@ -1,0 +1,172 @@
+# Pre-commit hooks for crowdsentinel-range.
+# Install: uv tool install prek && prek install   (pre-commit and pre-push hooks)
+# Run all: prek run --all-files
+#
+# Secret scanning mirrors the CrowdSentinel MCP repo convention (detect-secrets +
+# .secrets.baseline) so both repos use the same tool and baseline workflow.
+
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+# Vendored third-party code (pinned upstream) — keep pristine; do not lint/format/auto-fix it.
+# (Secret scanning still covers it via the separate global gitleaks hook.)
+exclude: '^provisioning/linux/human/pyhuman/'
+
+repos:
+  # detect-secrets — block accidental secret commits (terraform vars, ES creds, keys).
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        name: detect-secrets
+        args: [--baseline, .secrets.baseline]
+        exclude: |
+          (?x)^(
+            \.venv/.*|
+            \.terraform/.*|
+            .*\.tfstate.*|
+            uv\.lock|
+            .*\.pyc|
+            provisioning/linux/attack/killchain\..*generated\.sh
+          )$
+
+  # Fast, language-agnostic hygiene and syntax checks.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-xml
+      - id: check-ast
+      - id: debug-statements
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+        # The generated kill-chains are data that run-killchain.sh sources, never executed
+        # directly; the shebang only tells ShellCheck the dialect. They stay non-executable.
+        exclude: ^provisioning/linux/attack/killchain\..*generated\.sh$
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=500]
+
+  # Markdown linting. Keep the config small so the hook stays fast and doc-friendly.
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: v0.22.1
+    hooks:
+      - id: markdownlint-cli2
+
+  # Makefile linting.
+  - repo: https://github.com/checkmake/checkmake.git
+    rev: v0.3.2
+    hooks:
+      - id: checkmake
+
+  # Jinja template linting — override djlint's built-in HTML-only types so it
+  # also covers the .yml.j2 Winlogbeat template in this repo.
+  - repo: https://github.com/djlint/djLint
+    rev: v1.39.0
+    hooks:
+      - id: djlint
+        files: '\.j2$'
+        types_or: [file]
+
+  # Python linting/formatting for range_tools, provisioning helpers, and tests.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.16
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  # Terraform formatting is fast enough for commit-time feedback.
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: v1.106.0
+    hooks:
+      - id: terraform_fmt
+        args:
+          - --args=-recursive
+
+  # Shell scripts: operator entrypoints, Linux provisioning, and UAT scripts.
+  - repo: local
+    hooks:
+      - id: shellcheck
+        name: ShellCheck
+        language: system
+        entry: shellcheck --severity=warning
+        types: [shell]
+        require_serial: true
+
+  # GitHub Actions workflow validation.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+
+  # YAML quality checks for workflows, scenario manifests, Compose, and tool config.
+  - repo: https://github.com/adrienverge/yamllint.git
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args:
+          - -d
+          - "{extends: default, rules: {comments: disable, document-start: disable, line-length: disable, truthy: {check-keys: false}}}"
+
+  # Gitleaks complements detect-secrets and mirrors the CI history/tree scan policy.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # PowerShell provisioning lint. Requires pwsh + PSScriptAnalyzer locally; CI installs it.
+  - repo: local
+    hooks:
+      # Heavier Terraform/IaC checks mirror CI/Makefile and run before push or on demand.
+      - id: terraform-validate
+        name: terraform validate
+        language: system
+        entry: bash -c 'for root in terraform terraform/posture-network-domain; do terraform -chdir=$root init -backend=false -input=false && terraform -chdir=$root validate || exit 1; done'
+        pass_filenames: false
+        files: ^terraform/
+        stages: [pre-push, manual]
+      - id: tflint
+        name: tflint
+        language: system
+        entry: tflint --chdir=terraform --recursive
+        pass_filenames: false
+        files: ^(terraform/|\.tflint\.hcl)
+        stages: [pre-push, manual]
+      - id: trivy-config
+        name: trivy config
+        language: system
+        entry: trivy config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs .terraform,.venv --ignorefile .trivyignore.yaml terraform
+        pass_filenames: false
+        files: ^(terraform/|\.trivyignore\.yaml)
+        stages: [pre-push, manual]
+      - id: checkov-terraform
+        name: checkov terraform
+        language: system
+        entry: uvx --python 3.12 --from checkov==3.2.524 checkov -d terraform --quiet --compact
+        pass_filenames: false
+        files: ^terraform/
+        stages: [pre-push, manual]
+      - id: psscriptanalyzer
+        name: PSScriptAnalyzer
+        language: system
+        # the newest PSScriptAnalyzer this PowerShell loads; fails when none does (see the script)
+        entry: pwsh -NoProfile -File scripts/psscriptanalyzer.ps1
+        pass_filenames: false
+        files: \.ps1$
+        stages: [pre-push, manual]
+
+  # Sanity-check the hook configuration itself.
+  - repo: meta
+    hooks:
+      - id: check-hooks-apply
+      - id: check-useless-excludes

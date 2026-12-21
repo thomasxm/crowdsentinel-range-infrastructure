@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Range Map</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='14' height='14' rx='2' fill='%231b2a32'/%3E%3Crect x='4' y='4' width='3' height='3' fill='%2349afd9'/%3E%3Crect x='9' y='4' width='3' height='3' fill='%2360b515'/%3E%3Crect x='4' y='9' width='3' height='3' fill='%2360b515'/%3E%3Crect x='9' y='9' width='3' height='3' fill='%23f54f47'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/rangemap.css">
+  <script src="/rangemap_icons.js" defer></script>
+  <script src="/rangemap.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/>
+        <rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/>
+      </svg>
+      <h1>Range Map</h1>
+      <span class="brand-sub">CrowdSentinel range</span>
+    </div>
+    <div class="top-right">
+      <span id="live" class="live" title="Data refreshes every 2 seconds"><i></i><span id="live-text">Live</span></span>
+      <span class="updated">Updated <span id="updated">–</span></span>
+      <button type="button" id="theme" class="theme-btn" aria-label="Switch to the dark theme">Dark theme</button>
+    </div>
+  </header>
+
+  <section class="summary" id="kpis" aria-label="Summary" aria-live="polite">
+    <div class="kpi"><span class="kpi-label">Boxes up</span><span class="kpi-value" id="kpi-boxes">–</span></div>
+    <div class="kpi bad"><span class="kpi-label">Plants present</span><span class="kpi-value" id="kpi-present">–</span></div>
+    <div class="kpi warn"><span class="kpi-label">Partly fixed</span><span class="kpi-value" id="kpi-partial">–</span></div>
+    <div class="kpi good"><span class="kpi-label">Remediated</span><span class="kpi-value" id="kpi-remediated">–</span></div>
+    <div class="kpi good"><span class="kpi-label">Removed</span><span class="kpi-value" id="kpi-removed">–</span></div>
+    <div class="kpi kpi-wide">
+      <span class="kpi-label">Fixed</span>
+      <span class="kpi-value" id="kpi-fixed">–</span>
+      <span class="meter" aria-hidden="true"><i id="kpi-fixed-bar"></i></span>
+    </div>
+  </section>
+
+  <main class="layout">
+    <section class="panel map-panel" aria-label="Range map">
+      <div class="panel-head">
+        <h2>Topology</h2>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="map-wrap"><svg id="map" viewBox="0 0 1000 464" role="img" aria-label="Map of the range's boxes"></svg></div>
+    </section>
+
+    <section class="panel list-panel" aria-label="Boxes">
+      <div class="panel-head"><h2>Boxes</h2><span class="muted" id="box-count"></span></div>
+      <div id="box-list" class="box-list" role="list"></div>
+      <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Box details">
+        <div class="drawer-head">
+          <span class="d-icon" id="d-icon" aria-hidden="true"></span>
+          <div class="d-titles">
+            <h3 id="d-title"></h3>
+            <div class="d-meta" id="d-meta"></div>
+          </div>
+          <div class="drawer-actions">
+            <button type="button" id="d-recheck" class="btn">Re-check</button>
+            <button type="button" id="d-close" class="btn icon" aria-label="Close">✕</button>
+          </div>
+        </div>
+        <div class="filters" id="d-filters" role="group" aria-label="Filter plants by state"></div>
+        <div id="d-note" class="d-note"></div>
+        <div id="d-plants" class="d-plants"></div>
+      </aside>
+    </section>
+
+    <section class="panel timeline-panel" aria-label="Recent changes">
+      <div class="panel-head"><h2>Recent changes</h2><span class="muted">newest first</span></div>
+      <div class="table-wrap">
+        <table class="changes">
+          <thead><tr><th>Time</th><th>Box</th><th>Item</th><th>Change</th></tr></thead>
+          <tbody id="timeline"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

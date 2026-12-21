@@ -1,0 +1,60 @@
+# Terraform
+.terraform/
+.terraform.tfstate.lock.info
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.uv/
+
+# Secrets / local
+.env
+*.pem
+*.key
+ca.crt
+
+# OS
+.DS_Store
+provisioning/linux/elasticsearch/.env
+
+# KICS scan output (compose-scan)
+kics-out/
+.kics-out/
+
+# Velociraptor api_client.yaml fetched from SSM (contains client cert/key)
+.vr/
+
+# Detection-coverage loop (Phase A): pinned Sigma ruleset cache + generated reports
+# (`.coverage-report*/` also covers custom OUT_DIR runs, e.g. .coverage-report-windows-all/)
+.sigma/
+.coverage-report*/
+# Attack-run manifests written by `make attack*` (run window + executed techniques)
+.runs/
+
+# Tier-2 integration request/response logs
+.test-artifacts/
+.coverage
+
+# Posture network domain pins, scan password and tunnel state written by `make posture-pin|connect`
+.posture-network-domain/
+# its name before 2026-11-20 (pins and secrets may still sit there locally)
+.posture-enclave/
+
+# EVTX attack samples fetched by scripts/range.sh (resolve_evtx_dir)
+.cache/

@@ -1,0 +1,135 @@
+name: apt41-cross-platform-espionage
+slug: apt41
+description: >
+  APT41 (Double Dragon / Wicked Panda)-inspired chain — dual state-espionage +
+  financially-motivated, cross-platform. This P2 manifest ships the LINUX leg
+  (executable via `make attack-windows`/`make attack APT=apt41`); every executable
+  technique is a SUBSET of the range's pinned, verified-safe Linux Atomic Red Team
+  tests. APT41's defining initial access (n-day public-app exploitation, T1190) has
+  NO range surface on the egress-locked box, so the chain starts assume-breach and
+  that step is marked none-gap (not executed, not scored). Cross-platform: the Linux
+  leg runs assume-breach ART, and the Windows leg adds a fodhelper UAC-bypass
+  priv-esc signature (executable via `make attack-windows APT=apt41`). APT41's
+  AD leg (NTDS via NetExec) and the LD_PRELOAD signature (T1574.006, not cleanly
+  range-safe) remain deferred behind enable_ad / later phases. Scored per-host by
+  `make coverage`. Telemetry: auditbeat-* / filebeat-* (Linux), winlogbeat-* (Windows).
+  Mapping reference: MITRE ATT&CK G0096 + public reporting.
+
+# Hybrid tempo: fast foothold, then ~21-day quiet espionage dwell. DWELL=1 (design §5).
+tempo:
+  dwell_days: 21
+  phases:
+    foothold: {day_offset: 21, jitter_h: 6}
+    dwell: {day_offset: 14, jitter_h: 48}
+    escalation: {day_offset: 7, jitter_h: 24}
+    burst: {day_offset: 0, jitter_h: 2}
+
+mitre_techniques:
+  - T1190
+  - T1059.004
+  - T1548.001
+  - T1543.002
+  - T1003.008
+  - T1560.001
+  - T1071.001
+  - T1048.003
+  - T1548.002
+
+kill_chain:
+  - id: initial-access
+    description: n-day public-application exploitation (APT41 signature).
+    host: linux
+    technique: T1190
+    tool: none-gap
+    executor: atomic-red-team
+    command: "n-day public-app exploit — NO RANGE SURFACE (assume-breach start)"
+  - id: execution-unix-shell
+    description: Unix shell foothold.
+    host: linux
+    technique: T1059.004
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1059.004 (pinned) — Unix shell foothold"
+  - id: privesc-setuid
+    description: setuid/setgid abuse for privilege escalation.
+    host: linux
+    technique: T1548.001
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1548.001 (pinned) — setuid/setgid"
+  - id: persistence-systemd
+    description: Persist via a systemd service.
+    host: linux
+    technique: T1543.002
+    tool: art
+    phase: foothold
+    executor: atomic-red-team
+    command: "ART T1543.002 (pinned) — systemd service"
+  - id: credential-access-passwd
+    description: Read /etc/passwd and /etc/shadow.
+    host: linux
+    technique: T1003.008
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1003.008 (pinned) — /etc/passwd & /etc/shadow"
+  - id: collection-archive
+    description: Stage collected data into an archive.
+    host: linux
+    technique: T1560.001
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1560.001 (pinned, /tmp-scoped) — archive"
+  - id: c2-http
+    description: HTTP application-layer C2 beacon.
+    host: linux
+    technique: T1071.001
+    tool: art
+    phase: dwell
+    executor: atomic-red-team
+    command: "ART T1071.001 (pinned) — HTTP C2 (interim; Sliver at enable_c2)"
+  - id: exfiltration
+    description: Exfiltrate over an alternate protocol.
+    host: linux
+    technique: T1048.003
+    tool: art
+    phase: burst
+    executor: atomic-red-team
+    command: "ART T1048.003 (pinned) — exfil over non-C2 protocol"
+  - id: privesc-uac-fodhelper
+    description: UAC bypass via fodhelper to run an elevated process (Windows leg).
+    host: windows
+    technique: T1548.002
+    tool: art
+    phase: escalation
+    executor: atomic-red-team
+    command: "ART T1548.002 test 3 — fodhelper UAC bypass (elevated whoami)"
+
+ground_truth:
+  techniques:
+    - T1059.004
+    - T1548.001
+    - T1543.002
+    - T1003.008
+    - T1560.001
+    - T1071.001
+    - T1048.003
+    - T1548.002
+  iocs:
+    - "/etc/shadow"
+    - "/tmp/.backup.tgz"
+  sentinel: "CSRAPT41LINUX"
+
+expected_detections:
+  - rule: linux_credential_access_etc_shadow_read
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_persistence_systemd_service_created
+    type: lucene
+    index: auditbeat-*
+  - rule: linux_exfiltration_alternate_protocol
+    type: lucene
+    index: auditbeat-*

@@ -1,0 +1,16 @@
+# Public functions intentionally NOT requiring a direct unit-test reference, with reasons.
+# Enforced by scripts/check_test_per_function.py (docs/plans/2026-07-18-testing-suite-design.md §5).
+# Everything NOT listed here must be referenced by a test in tests/.
+
+# --- ES-interaction: covered by the Tier-2 Testcontainers integration suite, not by unit tests ---
+ingest_file          # evtx bulk ingest -> real ES (tests/integration, Testcontainers)
+wildcard_count       # scrub ES wildcard count -> real ES (integration)
+query_window         # dwell: read the burst window from ES (integration; proven live)
+apply_plan           # dwell: reindex backdated slices + delete originals in ES (integration; proven live)
+compile_ruleset      # coverage: pySigma -> ES queries (integration; needs pysigma)
+flatten_event        # evtx event flattening, exercised via ingest_file (integration)
+
+# --- trivial stdlib wrappers / build-time IO, exercised indirectly ---
+b64                  # base64 one-liner, exercised via the byte-identical golden tests
+fetch                # network GET of a pinned atomic (build-time; golden tests run it via the cache)
+load_schema          # returns the JSON schema; exercised via scenarios.load_manifest tests
